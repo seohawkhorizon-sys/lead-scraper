@@ -1,0 +1,3 @@
+import {db,fail,target} from '../../../lib/core';
+export async function GET(){try{const {data,error}=await db().from('leads').select('*').order('updated_at',{ascending:false}).limit(1000);if(error)throw error;return Response.json(data)}catch(e){return fail(e)}}
+export async function PATCH(req){try{const {url,status,outreach}=await req.json();target(url);const patch={};if(['candidate','review','skip','qualified'].includes(status))patch.status=status;if(['new','contacted','replied','closed'].includes(outreach))patch.outreach=outreach;const {error}=await db().from('leads').update(patch).eq('url',url);if(error)throw error;return Response.json({ok:true})}catch(e){return fail(e)}}
