@@ -1,32 +1,9 @@
 import * as cheerio from 'cheerio';
 import {target, db, fail} from '../../../lib/core';
 import {extractLocationData, extractPhoneCountryCode, normalizeCountryCode, verifyLocation} from '../../../lib/location';
+import {getPlatformPage} from '../../../lib/platform-fetch';
 
 export const maxDuration = 60;
-
-async function get(url) {
-  target(url);
-  const response = await fetch(url, {
-    redirect: 'manual',
-    signal: AbortSignal.timeout(8000),
-    headers: {'User-Agent': 'LeadRescueBot/1.0'},
-  });
-  if (!response.ok) throw Error('HTTP ' + response.status);
-  const reader = response.body.getReader();
-  let size = 0;
-  const chunks = [];
-  while (true) {
-    const {done, value} = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > 1500000) {
-      await reader.cancel();
-      throw Error('Page too large');
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
 
 export async function POST(req) {
   try {
@@ -39,13 +16,15 @@ export async function POST(req) {
     const root = parsedUrl.origin;
     let robots = '';
     try {
-      robots = await get(root + '/robots.txt');
+      robots = (await getPlatformPage(root + '/robots.txt')).html;
     } catch (error) {
+      if (error.message === 'HTTP 429') throw Error('Cannot verify robots.txt: server rate-limited the request; retry later');
       if (error.message !== 'HTTP 404') throw Error('Cannot verify robots.txt: ' + error.message);
     }
     if (/^[ \t]*disallow\s*:\s*\S/im.test(robots)) throw Error('Robots restrictions present; manual review required');
 
-    const html = await get(root);
+    const {html, url: pageUrl} = await getPlatformPage(root);
+    const pageOrigin = new URL(pageUrl).origin;
     const $ = cheerio.load(html);
     const name = $('title').text().trim() || $('h1').first().text().trim() || parsedUrl.hostname;
     const emails = new Set();
@@ -76,15 +55,15 @@ export async function POST(req) {
     const contactLinks = new Set();
     $('a[href]').each((_, anchor) => {
       try {
-        const link = new URL($(anchor).attr('href'), root);
-        if (link.origin === root && /contact|about/i.test(link.pathname)) contactLinks.add(link.origin + link.pathname);
+        const link = new URL($(anchor).attr('href'), pageUrl);
+        if (link.origin === pageOrigin && /contact|about/i.test(link.pathname)) contactLinks.add(link.origin + link.pathname);
       } catch {
         // Ignore malformed page links.
       }
     });
     for (const link of [...contactLinks].slice(0, 2)) {
       try {
-        collect(await get(link));
+        collect((await getPlatformPage(link)).html);
       } catch {
         // The home page remains usable if an optional contact page cannot be fetched.
       }

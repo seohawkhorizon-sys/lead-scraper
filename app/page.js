@@ -71,7 +71,14 @@ export default function Page() {
       }
     }
     await load();
-    setMessage(`${saved} saved; ${excluded} outside the selected location; ${errors.length} failed.${errors.length ? ' ' + errors.join(' | ') : ''}`);
+    const errorDetails = errors.slice(0, 4).join(' | ');
+    const remainingErrors = errors.length > 4 ? ` | and ${errors.length - 4} more` : '';
+    const rateLimited = errors.filter(error => error.toLowerCase().includes('rate-limited')).length;
+    setMessage(
+      `${saved} saved; ${excluded} outside the selected location; ${errors.length} failed.`
+      + (rateLimited ? ` ${rateLimited} robots requests were rate-limited; retry later.` : '')
+      + (errorDetails ? ` ${errorDetails}${remainingErrors}` : ''),
+    );
     setBusy(false);
   }
 
