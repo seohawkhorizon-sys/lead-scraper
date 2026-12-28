@@ -1,4 +1,191 @@
 'use client';
-import {useState,useEffect} from 'react';
+
+import {useEffect, useState} from 'react';
 import * as XLSX from 'xlsx';
-export default function Page(){const [platform,P]=useState('builtwithrocket.new'),[location,L]=useState(''),[country,C]=useState('us'),[query,Q]=useState(''),[page,N]=useState(1),[urls,U]=useState(''),[rows,R]=useState([]),[msg,M]=useState(''),[busy,B]=useState(false),[filter,F]=useState('all');async function api(path,method='GET',body){const r=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const j=await r.json();if(!r.ok)throw Error(j.error||r.status);return j}async function load(){try{R(await api('leads'))}catch(e){M(e.message)}}useEffect(()=>{load()},[]);async function discover(){B(true);try{const a=await api('discover','POST',{platform,location,country,query,page});U(a.map(x=>x.url).join('\n'));M(a.length+' unique URLs discovered. Scan to save contacts.')}catch(e){M(e.message)}finally{B(false)}}async function scan(){B(true);let ok=0;const errors=[];const list=[...new Set(urls.split(/\s+/).filter(Boolean))].slice(0,100);for(const url of list){M(`Scanning ${ok+errors.length+1}/${list.length}: ${url}`);try{await api('scan','POST',{url});ok++}catch(e){errors.push(url+': '+e.message)}}await load();M(`${ok} saved; ${errors.length} failed. ${errors.join(' | ')}`);B(false)}const visible=rows.filter(r=>filter==='all'||r.status===filter);function exportFile(ext){const data=visible.map(r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k,Array.isArray(v)?v.join('; '):typeof v==='string'&&/^[=+@\-\t\r]/.test(v)?"'"+v:v])));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(data),'Leads');XLSX.writeFile(wb,'leadrescue.'+ext)}async function update(url,key,value){try{await api('leads','PATCH',{url,[key]:value});await load()}catch(e){M(e.message)}}return <main><header><small>WEBSITE MIGRATION PROSPECTING</small><h1>LeadRescue</h1><p>Discover public business websites and review migration opportunities.</p></header><section><h2>Discovery</h2><div className="controls"><label>Platform<select value={platform} onChange={e=>P(e.target.value)}><option>builtwithrocket.new</option><option>created.app</option></select></label><label>Country code<input value={country} onChange={e=>C(e.target.value)} placeholder="us"/></label><label>State / city<input value={location} onChange={e=>L(e.target.value)} placeholder="Texas"/></label><label>Category / custom query<input value={query} onChange={e=>Q(e.target.value)} placeholder="All preset queries"/></label><label>Search page<input type="number" min="1" max="10" value={page} onChange={e=>N(e.target.value)}/></label></div><button disabled={busy} onClick={discover}>Run discovery</button><h3>Website URLs</h3><textarea rows="7" value={urls} onChange={e=>U(e.target.value)} placeholder="Paste HTTPS platform subdomains, one per line"/><button disabled={busy} onClick={scan}>Scan & save (up to 100)</button><p className="message">{msg}</p></section><section><h2>Saved leads ({rows.length})</h2><div className="controls"><select value={filter} onChange={e=>F(e.target.value)}>{['all','candidate','review','skip','qualified'].map(s=><option key={s}>{s}</option>)}</select><button onClick={()=>exportFile('csv')}>CSV</button><button onClick={()=>exportFile('xlsx')}>Excel</button></div><div className="scroll"><table><thead><tr>{['Business / Website','Contacts','Socials','Review','Outreach'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{visible.map(r=><tr key={r.url}><td>{r.name}<br/><a href={r.url} target="_blank" rel="noreferrer">{r.url}</a></td><td>{r.emails?.join(', ')}<br/>{r.phones?.join(', ')}</td><td>{r.socials?.map(s=><div key={s}><a href={s} target="_blank" rel="noreferrer">{s}</a></div>)}</td><td><select value={r.status} onChange={e=>update(r.url,'status',e.target.value)}>{['candidate','review','skip','qualified'].map(s=><option key={s}>{s}</option>)}</select><small>{r.reason}</small></td><td><select value={r.outreach} onChange={e=>update(r.url,'outreach',e.target.value)}>{['new','contacted','replied','closed'].map(s=><option key={s}>{s}</option>)}</select></td></tr>)}</tbody></table></div></section></main>}
+
+const leadStatuses = ['candidate', 'review', 'skip', 'qualified'];
+const outreachStatuses = ['new', 'contacted', 'replied', 'closed'];
+
+export default function Page() {
+  const [platform, setPlatform] = useState('builtwithrocket.new');
+  const [location, setLocation] = useState('');
+  const [country, setCountry] = useState('us');
+  const [query, setQuery] = useState('');
+  const [pages, setPages] = useState(1);
+  const [urls, setUrls] = useState('');
+  const [rows, setRows] = useState([]);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState('all');
+
+  async function api(path, method = 'GET', body) {
+    const response = await fetch('/api/' + path, {
+      method,
+      headers: {'Content-Type': 'application/json'},
+      ...(body ? {body: JSON.stringify(body)} : {}),
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || response.status);
+    return result;
+  }
+
+  async function load() {
+    try {
+      setRows(await api('leads'));
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function discover() {
+    setBusy(true);
+    try {
+      const result = await api('discover', 'POST', {platform, location, country, query, pages: Number(pages)});
+      setUrls(result.results.map(item => item.url).join('\n'));
+      setMessage(`${result.results.length} unique URLs found across ${result.pages} page${result.pages === 1 ? '' : 's'}. Scan to verify locations and save contacts.`);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function scan() {
+    setBusy(true);
+    let saved = 0;
+    let excluded = 0;
+    const errors = [];
+    const list = [...new Set(urls.split(/\s+/).filter(Boolean))].slice(0, 100);
+    for (const [index, url] of list.entries()) {
+      setMessage(`Scanning ${index + 1}/${list.length}: ${url}`);
+      try {
+        const result = await api('scan', 'POST', {url, country, location});
+        if (result.excluded) excluded++;
+        else saved++;
+      } catch (error) {
+        errors.push(url + ': ' + error.message);
+      }
+    }
+    await load();
+    setMessage(`${saved} saved; ${excluded} outside the selected location; ${errors.length} failed.${errors.length ? ' ' + errors.join(' | ') : ''}`);
+    setBusy(false);
+  }
+
+  const visible = rows.filter(row => {
+    if (filter === 'location_unverified') return row.location_verification !== 'verified';
+    return filter === 'all' || row.status === filter;
+  });
+
+  function exportFile(extension) {
+    const data = visible.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [
+      key,
+      Array.isArray(value)
+        ? value.join('; ')
+        : value && typeof value === 'object'
+          ? JSON.stringify(value)
+          : typeof value === 'string' && /^[=+@\-\t\r]/.test(value)
+            ? "'" + value
+            : value,
+    ])));
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(data), 'Leads');
+    XLSX.writeFile(workbook, 'leadrescue.' + extension);
+  }
+
+  async function update(url, key, value) {
+    try {
+      await api('leads', 'PATCH', {url, [key]: value});
+      await load();
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
+  return (
+    <main>
+      <header>
+        <small>WEBSITE MIGRATION PROSPECTING</small>
+        <h1>LeadRescue</h1>
+        <p>Discover public business websites and review migration opportunities.</p>
+      </header>
+      <section>
+        <h2>Discovery</h2>
+        <div className="controls">
+          <label>Platform
+            <select value={platform} onChange={event => setPlatform(event.target.value)}>
+              <option>builtwithrocket.new</option>
+              <option>created.app</option>
+            </select>
+          </label>
+          <label>Country code
+            <input value={country} onChange={event => setCountry(event.target.value)} placeholder="us" maxLength="2"/>
+          </label>
+          <label>State / city
+            <input value={location} onChange={event => setLocation(event.target.value)} placeholder="Texas or Austin, Texas"/>
+          </label>
+          <label>Category / custom query
+            <input value={query} onChange={event => setQuery(event.target.value)} placeholder="All preset queries"/>
+          </label>
+          <label>Number of Pages
+            <input type="number" min="1" max="10" value={pages} onChange={event => setPages(event.target.value)}/>
+          </label>
+        </div>
+        <button disabled={busy} onClick={discover}>Run discovery</button>
+        <p><small>Page count applies to every preset search and increases search API usage.</small></p>
+        <h3>Website URLs</h3>
+        <textarea rows="7" value={urls} onChange={event => setUrls(event.target.value)} placeholder="Paste HTTPS platform subdomains, one per line"/>
+        <button disabled={busy} onClick={scan}>Scan &amp; save (up to 100)</button>
+        <p className="message">{message}</p>
+      </section>
+      <section>
+        <h2>Saved leads ({rows.length})</h2>
+        <div className="controls">
+          <select value={filter} onChange={event => setFilter(event.target.value)}>
+            <option value="all">All leads</option>
+            {leadStatuses.map(status => <option key={status} value={status}>{status}</option>)}
+            <option value="location_unverified">Location Unverified</option>
+          </select>
+          <button onClick={() => exportFile('csv')}>CSV</button>
+          <button onClick={() => exportFile('xlsx')}>Excel</button>
+        </div>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>{['Business / Website', 'Location', 'Contacts', 'Socials', 'Review', 'Outreach'].map(label => <th key={label}>{label}</th>)}</tr>
+            </thead>
+            <tbody>
+              {visible.map(row => (
+                <tr key={row.url}>
+                  <td>{row.name}<br/><a href={row.url} target="_blank" rel="noreferrer">{row.url}</a></td>
+                  <td>
+                    {[row.city, row.state, row.country || row.country_code].filter(Boolean).join(', ') || 'Not found'}
+                    <small>{row.location_verification === 'verified' ? 'Location Verified' : 'Location Unverified'}</small>
+                    {(row.location_data?.addresses?.[0]?.address_line || row.location_data?.addresses?.[0]?.street_address) &&
+                      <small>{row.location_data.addresses[0].address_line || row.location_data.addresses[0].street_address}</small>}
+                  </td>
+                  <td>{row.emails?.join(', ')}<br/>{row.phones?.join(', ')}<br/>{row.phone_country_codes?.join(', ')}</td>
+                  <td>{row.socials?.map(social => <div key={social}><a href={social} target="_blank" rel="noreferrer">{social}</a></div>)}</td>
+                  <td>
+                    <select value={row.status} onChange={event => update(row.url, 'status', event.target.value)}>
+                      {leadStatuses.map(status => <option key={status} disabled={['candidate', 'qualified'].includes(status) && row.location_verification !== 'verified'}>{status}</option>)}
+                    </select>
+                    <small>{row.reason}</small>
+                  </td>
+                  <td>
+                    <select value={row.outreach} onChange={event => update(row.url, 'outreach', event.target.value)}>
+                      {outreachStatuses.map(status => <option key={status}>{status}</option>)}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  );
+}
